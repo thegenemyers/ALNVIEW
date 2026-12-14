@@ -3777,6 +3777,7 @@ int Find_Extension(Alignment *align, Work_Data *ework, Align_Spec *espec,
   _Align_Spec *spec = (_Align_Spec *) espec;
 
   Path *apath;
+  int   selfie;
   int   minp, maxp;
 
   { int alen, blen;
@@ -3807,12 +3808,22 @@ int Find_Extension(Alignment *align, Work_Data *ework, Align_Spec *espec,
   printf("\n");
 #endif
 
+  selfie = (align->aseq == align->bseq);
+
   if (lbord < 0)
-    minp = -INT32_MAX;
+    { if (selfie && diag >= 0)
+        minp = 1;
+      else
+        minp = -INT32_MAX;
+    }
   else
     minp = diag-lbord;
   if (hbord < 0)
-    maxp = INT32_MAX;
+    { if (selfie && diag <= 0)
+        maxp = -1;
+      else
+        maxp = INT32_MAX;
+    }
   else
     maxp = diag+hbord;
 
@@ -4378,7 +4389,7 @@ int Print_Reference(FILE *file, Alignment *align, Work_Data *ework,
   int   sa, sb, s0;
   int   match, diff;
   char *N2A;
-  int   vmax;
+  int   vmax, omax;
 
   if (trace == NULL) return (0);
 
@@ -4461,15 +4472,15 @@ int Print_Reference(FILE *file, Alignment *align, Work_Data *ework,
   Bbuf[o] = N2A[v];							\
   o += 1;								\
   if (o >= vmax)							\
-    { if (enlarge_vector(work,3*o))					\
+    { omax = vmax;							\
+      if (enlarge_vector(work,3*o))					\
         return (1);							\
       vmax = work->vecmax/3;						\
-      memmove(work->vector+2*vmax,Dbuf,o);				\
-      memmove(work->vector+vmax,Bbuf,o);				\
-      memmove(work->vector,Abuf,o);					\
       Abuf = (char *) work->vector;					\
       Bbuf = Abuf + vmax;						\
       Dbuf = Bbuf + vmax;						\
+      memmove(Dbuf,Abuf+2*omax,o);					\
+      memmove(Bbuf,Abuf+omax,o);					\
     }									\
 }
 
