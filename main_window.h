@@ -12,6 +12,7 @@ extern "C" {
 
 class DotCanvas;
 class DotWindow;
+struct LabelSpan;
 class OpenDialog;
 
 /***************************************************************************************/
@@ -131,6 +132,20 @@ public:
   void   resetView();
   bool   viewToFrame();
 
+  //  Image export: paint the current view onto any device (QImage, QPdfWriter, ...)
+  //    whose logical size is the canvas size; scale the painter for higher resolution.
+  //    light = white background with dark axes & sequence boundaries.
+
+  bool   readyToExport() { return (!noFrame && plot != NULL); }
+  void   renderPlot(QPainter &painter, bool light, bool exporting);
+
+  //  Export only: sequence names below (genome 1) and right of (genome 2) the plot, plus a
+  //    caption with each genome's name and the range shown.  Needs labelMargin() extra
+  //    space to the right of and below the canvas-sized area renderPlot paints.
+
+  int    labelMargin(int axis, const QFont &font);
+  void   renderLabels(QPainter &painter, bool light);
+
   static int labelWidth;
 
   static QVector<QRgb> pctable;
@@ -165,6 +180,8 @@ private slots:
 
 private:
   DotSegment *pick(int x, int y, DotLayer **layer);
+  void        labelLayout(int axis, const QFontMetrics &met, QVector<LabelSpan *> *spans,
+                          bool *perp, int *depth, double *lo, double *hi);
   DotSegment *pickedSeg;
   DotLayer   *pickedLayer;
 
@@ -297,6 +314,7 @@ public slots:
 
   void openOverlay();
   void openCopy();
+  void exportImage();
   void closeAll();
 
   void toggleToolBar();
@@ -342,6 +360,7 @@ private:
   QAction *openAct;
   QAction *overAct;
   QAction *copyAct;
+  QAction *exportAct;
   QAction *toolAct;
 
   QAction *tileAct;

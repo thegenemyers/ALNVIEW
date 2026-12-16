@@ -776,13 +776,10 @@ QVector<uchar> DotCanvas::imbit(16);
 
 void DotCanvas::paintEvent(QPaintEvent *event)
 { QPainter  painter;
-  double    cMag;
 
   (void) event;
 
   painter.begin(this);
-  painter.setRenderHint(QPainter::Antialiasing,true);
-  painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
 
   if (noFrame)    //  First paint => set Frame (cannot do earlier as do not know size)
     { viewToFrame();
@@ -791,6 +788,23 @@ void DotCanvas::paintEvent(QPaintEvent *event)
       QRect br = met.boundingRect(tr("8.88M"));
       labelWidth = br.width();
     }
+
+  renderPlot(painter,false,false);
+
+  painter.end();
+}
+
+void DotCanvas::renderPlot(QPainter &painter, bool light, bool exporting)
+{ double cMag;
+
+  //  Theme colours: everything that was hard-wired black/white on screen
+
+  QColor bgColor   = light ? QColor(255,255,255) : QColor(0,0,0);        // background
+  QColor fgColor   = light ? QColor(0,0,0)       : QColor(255,255,255);  // frame, labels, seq. lines
+  QColor ctgColor  = light ? QColor(150,150,150) : QColor(200,200,255);  // contig gap lines
+
+  painter.setRenderHint(QPainter::Antialiasing,true);
+  painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
 
   double vX = frame.x;
   double vY = frame.y;
@@ -807,7 +821,9 @@ void DotCanvas::paintEvent(QPaintEvent *event)
     cMag = plot->alen;
   else
     cMag = vW/rectW;
-  if (cMag < state->lMag)
+  if (exporting)              //  An export must not touch the zoom history
+    ;
+  else if (cMag < state->lMag)
     { state->zMag.push(state->lMag);
       state->zXct.push(state->lXct);
       state->zYct.push(state->lYct);
@@ -823,11 +839,13 @@ void DotCanvas::paintEvent(QPaintEvent *event)
             }
         }
     }
-  state->lMag = cMag;
-  state->lXct = vX+vW/2.;
-  state->lYct = vY+vH/2.;
+  if (!exporting)
+    { state->lMag = cMag;
+      state->lXct = vX+vW/2.;
+      state->lYct = vY+vH/2.;
+    }
 
-  painter.fillRect(0,0,rectW,rectH,QColor(0,0,0));
+  painter.fillRect(0,0,rectW,rectH,bgColor);
 
   { QPen dPen;
     int64  b, w;
@@ -839,7 +857,7 @@ void DotCanvas::paintEvent(QPaintEvent *event)
     int    prec;
     char  *suf;
 
-    dPen.setColor(QColor(255,255,255));
+    dPen.setColor(fgColor);
     dPen.setWidth(2);
     painter.setPen(dPen);
   
@@ -1005,7 +1023,7 @@ void DotCanvas::paintEvent(QPaintEvent *event)
 
     if ((art-alf <= 2 || scf1[art].ectg - scf1[alf].fctg <= 20) &&
         (brt-blf <= 2 || scf2[brt].ectg - scf2[blf].fctg <= 20) )
-      { iPen.setColor(QColor(200,200,255));
+      { iPen.setColor(ctgColor);
         iPen.setWidth(1);
         iPen.setDashPattern(cdash);
         painter.setPen(iPen);
@@ -1025,13 +1043,13 @@ void DotCanvas::paintEvent(QPaintEvent *event)
                 painter.drawLine(cxb,y,cxe,y);
             }
 
-        iPen.setColor(QColor(255,255,255));
+        iPen.setColor(fgColor);
         iPen.setWidth(1);
         iPen.setDashPattern(sdash);
         painter.setPen(iPen);
       }
     else
-      { iPen.setColor(QColor(255,255,255));
+      { iPen.setColor(fgColor);
         iPen.setWidth(1);
         iPen.setStyle(Qt::DashLine);
         painter.setPen(iPen);
@@ -1058,7 +1076,7 @@ void DotCanvas::paintEvent(QPaintEvent *event)
     int       Thickint[5] = { 0, 1, 0, 2, 3 };
     qreal     Thickreal[5] = { .5, 0, 1.5, 0, 0 };
 
-    pPen.setBrush(QBrush(QColor(255,255,255),Qt::Dense2Pattern));
+    pPen.setBrush(QBrush(fgColor,Qt::Dense2Pattern));
     pPen.setWidth(5);
 
     for (j = 0; j < state->nlays; j++)
@@ -1102,7 +1120,10 @@ void DotCanvas::paintEvent(QPaintEvent *event)
                 nimage->setColorTable(nctable);
                 nimage->fill(0);
               }
-            pimage->fill(0);
+            if (klen >= 3)                //  opaque RGB image: give it the theme background
+              pimage->fill(bgColor);
+            else                          //  1-bit image: index 0 is transparent
+              pimage->fill(0);
 
             dot = dotplot(plot,kmer,&(state->view),xa,ya);
 
@@ -1325,7 +1346,175 @@ void DotCanvas::paintEvent(QPaintEvent *event)
         }
     }
 
-  painter.end();
+  painter.setClipping(false);
+}
+
+//  Sequence-name labels for image export.  For one axis (0 = X / genome 1 below the plot,
+//    1 = Y / genome 2 right of it) work out where the visible sequences fall in pixels and
+//    whether their names fit along the axis; if any does not, names are set perpendicular
+//    to the axis (one text line of space each) and the band gets as deep as the longest.
+
+struct LabelSpan
+  { int     s;          //  scaffold index
+    double  p0, p1;     //  visible pixel span along the axis
+    bool    b0, b1;     //  span begins / ends inside the view (draw a boundary tick)
+  };
+
+static const int MAX_LABEL = 220;   //  longest perpendicular name in pixels before eliding
+
+void DotCanvas::labelLayout(int axis, const QFontMetrics &met, QVector<LabelSpan *> *spans,
+                            bool *perp, int *depth, double *lo, double *hi)
+{ GDB   *gdb  = axis == 0 ? &(plot->db1->gdb) : &(plot->db2->gdb);
+  int64  glen = axis == 0 ? plot->alen : plot->blen;
+  double sc, off;
+
+  if (axis == 0)
+    { sc  = (rectW-44)/frame.w;
+      off = -frame.x*sc+22;
+      *lo = (off < 22) ? 22 : off;
+      *hi = off + glen*sc;
+      if (*hi > rectW-22) *hi = rectW-22;
+    }
+  else
+    { sc  = (rectH-44)/frame.h;
+      off = -frame.y*sc+22;
+      *lo = (off < 22) ? 22 : off;
+      *hi = off + glen*sc;
+      if (*hi > rectH-22) *hi = rectH-22;
+    }
+
+  GDB_SCAFFOLD *scf = gdb->scaffolds;
+  GDB_CONTIG   *ctg = gdb->contigs;
+  bool          fits = true;
+  int           widest = 0;
+
+  for (int s = 0; s < gdb->nscaff; s++)
+    { double p0 = ctg[scf[s].fctg].sbeg*sc + off;
+      double p1 = ((s+1 < gdb->nscaff) ? ctg[scf[s+1].fctg].sbeg : glen)*sc + off;
+      if (p1 <= *lo || p0 >= *hi)
+        continue;
+
+      LabelSpan *sp = new LabelSpan;
+      sp->s  = s;
+      sp->b0 = (p0 >= *lo);
+      sp->b1 = (p1 <= *hi);
+      sp->p0 = sp->b0 ? p0 : *lo;
+      sp->p1 = sp->b1 ? p1 : *hi;
+      spans->append(sp);
+
+      int tw = met.horizontalAdvance(QString::fromLatin1(gdb->headers + scf[s].hoff));
+      if (tw + 4 > sp->p1 - sp->p0 && sp->p1 - sp->p0 >= met.height())
+        fits = false;                    //  would have to be elided, yet could stand sideways
+      if (tw > widest)
+        widest = tw;
+    }
+
+  *perp  = !fits;
+  *depth = fits ? met.height() : qMin(widest,MAX_LABEL) + 2;
+}
+
+int DotCanvas::labelMargin(int axis, const QFont &font)
+{ QFontMetrics         met(font);
+  QVector<LabelSpan *> spans;
+  bool                 perp;
+  int                  depth;
+  double               lo, hi;
+
+  labelLayout(axis,met,&spans,&perp,&depth,&lo,&hi);
+  qDeleteAll(spans);
+  return (4 + depth + 4 + met.height() + 8);       //  gap, names, gap, caption, gap
+}
+
+void DotCanvas::renderLabels(QPainter &painter, bool light)
+{ QColor       fgColor = light ? QColor(0,0,0) : QColor(255,255,255);
+  QFontMetrics met(painter.font(),painter.device());
+  int          lh = met.height();
+
+  //  Far edges of the plot rectangle, as renderPlot draws it
+
+  double right  = (-frame.x*((rectW-44)/frame.w)+22) + plot->alen*((rectW-44)/frame.w);
+  double bottom = (-frame.y*((rectH-44)/frame.h)+22) + plot->blen*((rectH-44)/frame.h);
+  if (right > rectW-22)
+    right = rectW-22;
+  if (bottom > rectH-22)
+    bottom = rectH-22;
+
+  painter.save();
+  painter.setClipping(false);
+  painter.setRenderHint(QPainter::Antialiasing,true);
+  painter.setPen(QPen(fgColor,1));
+
+  //  For the Y-axis the painter is rotated -90, so in local coordinates "along the axis" is
+  //    always x (negated for Y) and "away from the plot" is always y.
+
+  for (int axis = 0; axis < 2; axis++)
+    { GDB                 *gdb  = axis == 0 ? &(plot->db1->gdb) : &(plot->db2->gdb);
+      QVector<LabelSpan *> spans;
+      bool                 perp;
+      int                  depth;
+      double               lo, hi;
+
+      labelLayout(axis,met,&spans,&perp,&depth,&lo,&hi);
+
+      double band = (axis == 0 ? bottom : right) + 4;
+      auto   along = [axis](double p) { return (axis == 0 ? p : -p); };
+
+      painter.save();
+      if (axis == 1)
+        painter.rotate(-90.);
+
+      for (LabelSpan *sp : spans)
+        { if (sp->b0)
+            painter.drawLine(QPointF(along(sp->p0),band-4),QPointF(along(sp->p0),band+lh*.6));
+          if (sp->b1)
+            painter.drawLine(QPointF(along(sp->p1),band-4),QPointF(along(sp->p1),band+lh*.6));
+
+          QString name = QString::fromLatin1(gdb->headers + gdb->scaffolds[sp->s].hoff);
+          double  span = sp->p1 - sp->p0;
+          double  mid  = along((sp->p0 + sp->p1)/2.);
+
+          if (!perp)
+            { if (span < met.horizontalAdvance(tr("M…")))
+                continue;
+              name = met.elidedText(name,Qt::ElideRight,(int) span - 4);
+              painter.drawText(QRectF(mid-span/2.,band,span,lh),Qt::AlignHCenter|Qt::AlignTop,name);
+            }
+          else
+            { if (span < .9*lh)
+                continue;
+              name = met.elidedText(name,Qt::ElideMiddle,MAX_LABEL);
+              //  turn a further -90 about the span's centre: text runs away from the plot
+              painter.save();
+              painter.translate(mid,band);
+              painter.rotate(axis == 0 ? -90. : 90.);
+              if (axis == 0)
+                painter.drawText(QRectF(-depth,-lh/2.,depth,lh),Qt::AlignRight|Qt::AlignVCenter,name);
+              else
+                painter.drawText(QRectF(0,-lh/2.,depth,lh),Qt::AlignLeft|Qt::AlignVCenter,name);
+              painter.restore();
+            }
+        }
+      qDeleteAll(spans);
+
+      //  Caption: genome name and the range on display, as @sequence:position
+
+      View   *v   = &(state->view);
+      char   *s   = (axis == 0) ? Map_Coord(gdb,v->x,v->x+v->w,4,v->w)
+                                : Map_Coord(gdb,v->y,v->y+v->h,4,v->h);
+      QString cap = tr("%1:  %2").arg(axis == 0 ? plot->db1->name : plot->db2->name)
+                                 .arg(QString::fromLatin1(s));
+      QFont bold = painter.font();
+      bold.setBold(true);
+      painter.setFont(bold);
+      QRectF cbox = (axis == 0) ? QRectF(lo,band+depth+4,hi-lo,lh)
+                                : QRectF(-hi,band+depth+4,hi-lo,lh);
+      painter.drawText(cbox,Qt::AlignHCenter|Qt::AlignTop,
+                       QFontMetrics(bold,painter.device()).elidedText(cap,Qt::ElideMiddle,
+                                                                      (int) (hi-lo)));
+      painter.restore();
+    }
+
+  painter.restore();
 }
 
 
@@ -1531,6 +1720,132 @@ void DotWindow::openCopy()
   dot->raise();
 
   dotwindows += dot;
+}
+
+void DotWindow::exportImage()
+{ QSettings settings("FASTGA", "ALNview");
+
+  if (plot == NULL || ! canvas->readyToExport())
+    { DotWindow::warning(tr("Nothing to export yet"),this,DotWindow::WARNING,tr("OK"));
+      return;
+    }
+
+  //  First where to save and as what; the extension (or the chosen filter) picks the format
+
+  QString dir     = settings.value("exportDir",QDir::homePath()).toString();
+  QString lastFmt = settings.value("exportType","png").toString();
+  QString base    = tr("%1_vs_%2").arg(plot->db1->name).arg(plot->db2->name);
+  QString pngFilt = tr("PNG image (*.png)");
+  QString pdfFilt = tr("PDF document (*.pdf)");
+  QString selFilter = (lastFmt == "pdf") ? pdfFilt : pngFilt;
+  QString path = QFileDialog::getSaveFileName(this,tr("Export Image"),
+                                              QDir(dir).filePath(base + "." + lastFmt),
+                                              pngFilt + ";;" + pdfFilt,
+                                              &selFilter);
+  if (path.isEmpty())
+    return;
+
+  QString suffix = QFileInfo(path).suffix().toLower();
+  if (suffix != "png" && suffix != "pdf")
+    { suffix = (selFilter == pdfFilt) ? "pdf" : "png";
+      path  += "." + suffix;
+    }
+
+  //  Then the options (remembered between exports); the resolution only matters for
+  //    PNG, as a PDF is vector graphics
+
+  QDialog      opts(this);
+  QFormLayout *form = new QFormLayout(&opts);
+
+  opts.setWindowTitle(suffix == "pdf" ? tr("Export PDF") : tr("Export PNG"));
+
+  QCheckBox *whiteBox = new QCheckBox(tr("White background"));
+    whiteBox->setChecked(settings.value("exportLight",true).toBool());
+  QCheckBox *namesBox = new QCheckBox(tr("Sequence names && displayed range"));
+    namesBox->setChecked(settings.value("exportNames",true).toBool());
+  QSpinBox *scaleBox = NULL;
+  if (suffix == "png")
+    { scaleBox = new QSpinBox();
+      scaleBox->setRange(1,8);
+      scaleBox->setSuffix(tr(" x window size"));
+      scaleBox->setValue(settings.value("exportScale",3).toInt());
+    }
+  QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+
+  form->addRow(whiteBox);
+  form->addRow(namesBox);
+  if (scaleBox != NULL)
+    form->addRow(tr("Resolution:"),scaleBox);
+  form->addRow(buttons);
+  connect(buttons,SIGNAL(accepted()),&opts,SLOT(accept()));
+  connect(buttons,SIGNAL(rejected()),&opts,SLOT(reject()));
+
+  if (opts.exec() != QDialog::Accepted)
+    return;
+
+  bool light = whiteBox->isChecked();
+  bool names = namesBox->isChecked();
+  int  scale = (scaleBox != NULL) ? scaleBox->value() : 1;
+
+  settings.setValue("exportLight",light);
+  if (scaleBox != NULL)
+    settings.setValue("exportScale",scale);
+  settings.setValue("exportNames",names);
+  settings.setValue("exportDir",QFileInfo(path).absolutePath());
+  settings.setValue("exportType",suffix);
+
+  int  w  = canvas->width();                    //  plot area = window canvas, plus room
+  int  h  = canvas->height();                   //    for the name bands if requested
+  if (names)
+    { w += canvas->labelMargin(1,canvas->font());     //  Y-axis names to the right
+      h += canvas->labelMargin(0,canvas->font());     //  X-axis names below
+    }
+  bool ok = true;
+
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+
+  if (suffix == "pdf")
+    { QPdfWriter pdf(path);                     //  1 unit = 1 point, page = canvas size
+      pdf.setResolution(72);
+      pdf.setPageSize(QPageSize(QSizeF(w,h),QPageSize::Point,QString(),QPageSize::ExactMatch));
+      pdf.setPageMargins(QMarginsF(0,0,0,0));
+      pdf.setCreator(tr("ALNview"));
+      pdf.setTitle(base);
+
+      QPainter painter;
+      if (painter.begin(&pdf))
+        { painter.setFont(canvas->font());
+          painter.fillRect(0,0,w,h,light ? Qt::white : Qt::black);
+          canvas->renderPlot(painter,light,true);
+          if (names)
+            canvas->renderLabels(painter,light);
+          painter.end();
+        }
+      else
+        ok = false;
+    }
+  else
+    { QImage image(w*scale,h*scale,QImage::Format_ARGB32_Premultiplied);
+      image.fill(light ? Qt::white : Qt::black);
+
+      QPainter painter;
+      if (painter.begin(&image))
+        { painter.scale(scale,scale);
+          painter.setFont(canvas->font());
+          canvas->renderPlot(painter,light,true);
+          if (names)
+            canvas->renderLabels(painter,light);
+          painter.end();
+          ok = image.save(path,"PNG");
+        }
+      else
+        ok = false;
+    }
+
+  QApplication::restoreOverrideCursor();
+
+  if (!ok)
+    DotWindow::warning(tr("Could not write %1").arg(path),this,DotWindow::ERROR,tr("OK"));
 }
 
 void DotWindow::openFile()    // static
@@ -2116,6 +2431,10 @@ void DotWindow::createActions()
     copyAct->setShortcut(tr("Ctrl+D"));
     copyAct->setToolTip(tr("Duplicate this window's view"));
 
+  exportAct = new QAction(tr("&Export Image..."), this);
+    exportAct->setShortcut(tr("Ctrl+E"));
+    exportAct->setToolTip(tr("Save the current view as a PNG or PDF"));
+
   exitAct = new QAction(tr("Exit"), this);
     exitAct->setShortcut(tr("Ctrl+Q"));
     exitAct->setToolTip(tr("Exit the application"));
@@ -2132,6 +2451,7 @@ void DotWindow::createActions()
   connect(openAct, SIGNAL(triggered()), this, SLOT(openFile()));
   connect(overAct, SIGNAL(triggered()), this, SLOT(openOverlay()));
   connect(copyAct, SIGNAL(triggered()), this, SLOT(openCopy()));
+  connect(exportAct, SIGNAL(triggered()), this, SLOT(exportImage()));
   connect(exitAct, SIGNAL(triggered()), this, SLOT(closeAll()));
 
   connect(unminimizeAllAct, SIGNAL(triggered()), this, SLOT(unminimizeAll()));
@@ -2167,6 +2487,7 @@ void DotWindow::createMenus()
 
   QMenu *fileMenu = bar->addMenu(tr("&File"));
     fileMenu->addAction(openAct);
+    fileMenu->addAction(exportAct);
     fileMenu->addSeparator();
     fileMenu->addAction(exitAct);
 
