@@ -1,4 +1,6 @@
-QMAKE_SPEC = macx-clang
+macx {
+  QMAKE_SPEC = macx-clang
+}
 CONFIG += release
 QMAKE_CXXFLAGS += -fvisibility=hidden -Wall -Wno-unused-result
 QMAKE_CFLAGS += -Wall -Wno-unused-result
@@ -14,3 +16,11 @@ HEADERS       = main_window.h open_window.h sticks.h doter.h alncode.h align.h g
 SOURCES       = main.cpp main_window.cpp open_window.cpp sticks.c doter.c alncode.c align.c gene_core.c ONElib.c GDB.c hash.c select.c
 TARGET        = ALNview
 RESOURCES     = viewer.qrc
+
+#  Linux and other Unix: "make install" puts the binary in $PREFIX/bin (default /usr/local)
+
+unix:!macx {
+  isEmpty(PREFIX): PREFIX = /usr/local
+  target.path = $$PREFIX/bin
+  INSTALLS += target
+}
