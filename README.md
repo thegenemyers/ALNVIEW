@@ -15,6 +15,9 @@ You can zoom by selecting regions or pressing up/down buttons. You can also pick
 which displays the coordinates, length, and iid of the alignment and gives you the option of requesting
 to see the actual alignment in a secondary window.  And more ...
 
+File > Export Image... (Ctrl/Cmd-E) saves the current view as a PNG or a vector PDF, optionally on a
+white background and with the sequence names and the displayed range written along the axes.
+
 ALNview is currently only available as a prebuilt, binary .dmg for Apple computers.  We also give
 you all the source files so the ambitious (or desperate :-) ) user can build it for other operating
 systems using Qt 6.9.0 or higher.  Indeed if you make a binary image for a Windows or Unix machine
