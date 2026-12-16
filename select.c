@@ -227,13 +227,25 @@ static char *get_location(char *x, int64 *v, Hash_Table *hash)
             }
         }
       else
-        { y = x;
-          while ( ! follow[(int) (*x)] )
+        { //  Names may contain '.' (e.g. GenBank "CM109749.1") which is also the contig
+          //    separator: take the longest dotted prefix that is a known scaffold name.
+
+          y = x;
+          while ( ! follow[(int) (*x)] || *x == CONT_SYMBOL)
             x += 1;
-          a = *x;
-          *x = '\0';
-          i = Hash_Lookup(hash,y);
-          *x = a;
+          while (1)
+            { a = *x;
+              *x = '\0';
+              i = Hash_Lookup(hash,y);
+              *x = a;
+              if (i >= 0)
+                break;
+              x -= 1;                                  //  back off to the previous '.'
+              while (x > y && *x != CONT_SYMBOL)
+                x -= 1;
+              if (x <= y)
+                break;
+            }
           if (i < 0)
             { EPRINTF("Could not parse scaffold item\n\t%.*s ^ %s",(int) (y-src),src,y);
               EXIT(NULL);
