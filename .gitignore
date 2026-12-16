@@ -1,0 +1,6 @@
+# qmake / make output
+.qmake.stash
+Makefile
+BUILD/
+ALNview
+ALNview.app/

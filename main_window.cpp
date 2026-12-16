@@ -18,6 +18,21 @@ extern "C" {
 #include "main_window.h"
 #include "open_window.h"
 
+//  Fixed-width font for coordinates and alignment text.  Monaco only exists on macOS;
+//    elsewhere use the platform's monospace font so columns still line up.
+
+static QFont monoFont(int pointSize = -1)
+{
+#ifdef Q_OS_MACOS
+  return (QFont(QStringLiteral("Monaco"),pointSize));
+#else
+  QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  if (pointSize > 0)
+    f.setPointSize(pointSize);
+  return (f);
+#endif
+}
+
 #define CANVAS_MARGIN 20
 
 #define PICK_LIMIT 1000000
@@ -70,7 +85,7 @@ SeqLineEdit::SeqLineEdit(QWidget *parent, int id) : QLineEdit(parent)
 { setFixedHeight(20);
   setStyleSheet("border: 1px solid black");
   setReadOnly(true);
-  setFont(QFont(tr("Monaco")));
+  setFont(monoFont());
   myid = id;
 }
 
@@ -141,15 +156,15 @@ DotCanvas::DotCanvas(QWidget *parent) : QWidget(parent)
   setAttribute(Qt::WA_KeyCompression,false);
 
   aline = new QAction(tr(""),this);
-    aline->setFont(QFont(tr("Monaco"),11));
+    aline->setFont(monoFont(11));
     aline->setEnabled(false);
 
   bline = new QAction(tr(""),this);
-    bline->setFont(QFont(tr("Monaco"),11));
+    bline->setFont(monoFont(11));
     bline->setEnabled(false);
 
   alignAct = new QAction(tr("Alignment"),this);
-    alignAct->setFont(QFont(tr("Monaco"),11));
+    alignAct->setFont(monoFont(11));
     alignAct->setToolTip(tr("Show the alignment for this segment"));
 
   popup = new MyMenu(this);
@@ -162,7 +177,7 @@ DotCanvas::DotCanvas(QWidget *parent) : QWidget(parent)
     popup->setPalette(pal);
 
   QAction *mesgAct = new QAction(tr("Zoom in to width < 1Mbp for pick"),this);
-    mesgAct->setFont(QFont(tr("Monaco"),11));
+    mesgAct->setFont(monoFont(11));
     mesgAct->setToolTip(tr("Show the alignment for this segment"));
     mesgAct->setEnabled(false);
 
@@ -1488,7 +1503,7 @@ void DotWindow::layerRChange()
 AlignWindow::AlignWindow(QString title, char *align, QWidget *parent, Qt::WindowFlags flags) : QMainWindow(parent,flags)
 {
   edit = new QTextEdit();
-  edit->setCurrentFont(QFont(tr("Monaco"),11));
+  edit->setCurrentFont(monoFont(11));
   edit->setPlainText(tr(align));
   edit->setReadOnly(true);
   edit->setWordWrapMode(QTextOption::NoWrap);
@@ -1635,7 +1650,7 @@ DotWindow::DotWindow(DotPlot *model, DotState *startState, bool isCopy) : QMainW
         zoomEdit->setFixedHeight(24);
         zoomEdit->setFixedWidth(73);
         zoomEdit->setFrame(false);
-        zoomEdit->setFont(QFont(tr("Monaco")));
+        zoomEdit->setFont(monoFont());
         zoomEdit->setAlignment(Qt::AlignCenter);
         zoomEdit->setValidator(zVal);
 
@@ -1667,7 +1682,7 @@ DotWindow::DotWindow(DotPlot *model, DotState *startState, bool isCopy) : QMainW
       Arng = new DotLineEdit(this);
         Arng->setFixedHeight(24);
         Arng->setFrame(false);
-        Arng->setFont(QFont(tr("Monaco")));
+        Arng->setFont(monoFont());
         Arng->setAlignment(Qt::AlignLeft);
 
   QHBoxLayout *viewLayoutA = new QHBoxLayout;
@@ -1680,7 +1695,7 @@ DotWindow::DotWindow(DotPlot *model, DotState *startState, bool isCopy) : QMainW
       Brng = new DotLineEdit(this);
         Brng->setFixedHeight(24);
         Brng->setFrame(false);
-        Brng->setFont(QFont(tr("Monaco")));
+        Brng->setFont(monoFont());
         Brng->setAlignment(Qt::AlignLeft);
 
   QHBoxLayout *viewLayoutB = new QHBoxLayout;
@@ -1700,7 +1715,7 @@ DotWindow::DotWindow(DotPlot *model, DotState *startState, bool isCopy) : QMainW
       Fpnt = new DotLineEdit(this);
         Fpnt->setFixedHeight(24);
 	Fpnt->setFrame(false);
-        Fpnt->setFont(QFont(tr("Monaco")));
+        Fpnt->setFont(monoFont());
         Fpnt->setAlignment(Qt::AlignLeft);
 
   QHBoxLayout *cursorLayout = new QHBoxLayout;
